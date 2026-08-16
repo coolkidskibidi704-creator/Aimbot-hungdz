@@ -1,0 +1,168 @@
+// =============================================
+// Script: HungDz Aimbot + ESP Full (Internal)
+// Ngôn ngữ: Python 3.x + PyMemoryReader (giả lập)
+// Chỉ dùng cho mục đích nghiên cứu bảo mật
+// =============================================
+
+import time
+import threading
+from pymem import Pymem
+from pymem.process import module_from_name
+import keyboard  # pip install keyboard
+import math
+
+# === CẤU HÌNH ===
+CONFIG = {
+    "aim_fov": 30,          # Góc quét (độ)
+    "aim_smooth": 0.3,      # Độ mượt (0.1 - 1.0)
+    "aim_bone": 6,          # Bone head = 6
+    "esp_box": True,
+    "esp_health": True,
+    "esp_distance": True,
+    "esp_snapline": False,
+    "aimbot_enabled": True,
+    "esp_enabled": True
+}
+
+# === OFFSET (Ví dụ cho CS:GO, thay đổi theo game) ===
+OFFSETS = {
+    "local_player": 0xDEA964,
+    "entity_list": 0x4DFFFFC,
+    "player_count": 0x4DFFFD0,
+    "health": 0x100,
+    "team": 0xF4,
+    "position": 0x34,
+    "view_angles": 0x31D0,
+    "bone_matrix": 0x26A8
+}
+
+class HungDzHack:
+    def __init__(self):
+        self.pm = None
+        self.client = None
+        self.running = False
+
+    def attach_game(self, process_name="csgo.exe"):
+        try:
+            self.pm = Pymem(process_name)
+            self.client = module_from_name(self.pm, "client.dll").lpBaseOfDll
+            return True
+        except:
+            return False
+
+    def get_local_player(self):
+        return self.pm.read_int(self.client + OFFSETS["local_player"])
+
+    def get_entity(self, index):
+        return self.pm.read_int(self.client + OFFSETS["entity_list"] + index * 0x10)
+
+    def get_health(self, entity):
+        return self.pm.read_int(entity + OFFSETS["health"])
+
+    def get_team(self, entity):
+        return self.pm.read_int(entity + OFFSETS["team"])
+
+    def get_position(self, entity):
+        pos = self.pm.read_float(entity + OFFSETS["position"], 3)
+        return pos
+
+    def get_view_angles(self):
+        return self.pm.read_float(self.client + OFFSETS["view_angles"], 3)
+
+    def set_view_angles(self, angles):
+        self.pm.write_float(self.client + OFFSETS["view_angles"], angles)
+
+    def get_bone_pos(self, entity, bone_id):
+        bone_base = self.pm.read_int(entity + OFFSETS["bone_matrix"])
+        offset = bone_id * 0x30
+        x = self.pm.read_float(bone_base + offset + 0x0C)
+        y = self.pm.read_float(bone_base + offset + 0x1C)
+        z = self.pm.read_float(bone_base + offset + 0x2C)
+        return (x, y, z)
+
+    def calc_angle(self, src, dst):
+        dx = dst[0] - src[0]
+        dy = dst[1] - src[1]
+        dz = dst[2] - src[2]
+        pitch = -math.atan2(dz, math.hypot(dx, dy)) * 180 / math.pi
+        yaw = math.atan2(dy, dx) * 180 / math.pi
+        return (pitch, yaw)
+
+    def aimbot_loop(self):
+        while self.running:
+            if not CONFIG["aimbot_enabled"]:
+                time.sleep(0.01)
+                continue
+            try:
+                local = self.get_local_player()
+                if not local: continue
+                local_team = self.get_team(local)
+                local_pos = self.get_position(local)
+                view = self.get_view_angles()
+                best_fov = CONFIG["aim_fov"]
+                target = None
+
+                for i in range(1, 64):
+                    entity = self.get_entity(i)
+                    if not entity: continue
+                    if entity == local: continue
+                    if self.get_health(entity) <= 0: continue
+                    if self.get_team(entity) == local_team: continue
+
+                    bone_pos = self.get_bone_pos(entity, CONFIG["aim_bone"])
+                    angle = self.calc_angle(local_pos, bone_pos)
+                    # Tính FOV
+                    fov = math.hypot(angle[0] - view[0], angle[1] - view[1])
+                    if fov < best_fov:
+                        best_fov = fov
+                        target = angle
+
+                if target:
+                    # Smooth aim
+                    new_angle = (
+                        view[0] + (target[0] - view[0]) * CONFIG["aim_smooth"],
+                        view[1] + (target[1] - view[1]) * CONFIG["aim_smooth"]
+                    )
+                    self.set_view_angles(new_angle)
+            except:
+                pass
+            time.sleep(0.005)
+
+    def esp_render(self):
+        # Hàm vẽ ESP - gọi qua overlay (ví dụ sử dụng PyGame hoặc DX)
+        # Code giả lập, thực tế cần hook DirectX hoặc dùng màn hình phụ
+        while self.running:
+            if CONFIG["esp_enabled"]:
+                # Vẽ box, thanh máu, khoảng cách lên overlay
+                # (code tích hợp với PyGame hoặc ImGui)
+                pass
+            time.sleep(0.033)
+
+    def toggle_aimbot(self):
+        CONFIG["aimbot_enabled"] = not CONFIG["aimbot_enabled"]
+        print(f"[HungDz] Aimbot: {'ON' if CONFIG['aimbot_enabled'] else 'OFF'}")
+
+    def toggle_esp(self):
+        CONFIG["esp_enabled"] = not CONFIG["esp_enabled"]
+        print(f"[HungDz] ESP: {'ON' if CONFIG['esp_enabled'] else 'OFF'}")
+
+    def start(self):
+        if not self.attach_game():
+            print("[!] Không tìm thấy game. Đảm bảo đã chạy game.")
+            return
+        self.running = True
+        threading.Thread(target=self.aimbot_loop, daemon=True).start()
+        threading.Thread(target=self.esp_render, daemon=True).start()
+        # Phím tắt: F1 bật/tắt aim, F2 bật/tắt ESP
+        keyboard.add_hotkey('F1', self.toggle_aimbot)
+        keyboard.add_hotkey('F2', self.toggle_esp)
+        print("[HungDz] Hack đã kích hoạt. F1: Aimbot, F2: ESP")
+        while self.running:
+            time.sleep(1)
+
+    def stop(self):
+        self.running = False
+
+if __name__ == "__main__":
+    hack = HungDzHack()
+    hack.start()
